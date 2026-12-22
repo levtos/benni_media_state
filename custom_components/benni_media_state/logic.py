@@ -9,9 +9,11 @@ Abweichungen vom Toolbox-Original (verbindlich per Board):
 - B2-Gate FINAL: PC-Gaming ⇔ ETM-Raw-Titel vorhanden ∧ ≠ "No Game"
   (Titel-Ebene). Enum wählt NUR den Sound-Mode-Subcontext (0/1/2) —
   „Enum >= 1 als Gate" ist verworfen.
-- R6: PS5 an + Classifier-Titel leer (Menü/Pending) → gaming_grind als Default. Titel leer
-  WÄHREND einer Session → letzter Subcontext sticky (Coordinator reicht ihn
-  als `sticky_gaming_sub` herein).
+- R6 (seit 0.14.9, #36): PS5 an ohne laufendes Spiel → gaming_default (Kino),
+  weil Disc-/Video-Wiedergabe vom Menü nicht unterscheidbar ist. Das
+  ausdrückliche Menü gilt immer, auch nach einem Spiel derselben Session. Fällt
+  der Titel nur weg (idle/unavailable/…), bleibt der letzte Subcontext sticky
+  (Coordinator reicht ihn als `sticky_gaming_sub` herein).
 - FLEET-31: Quiet ist vom Szenario ENTKOPPELT — evaluate_quiet liefert nur
   quiet_mode/_reason, schaltet aber KEINEN Context mehr (die Toolbox-Kopplung
   quiet → CTX_PRIVATE ist gestrichen).
@@ -65,6 +67,7 @@ from .const import (
     PRES_AWAY,
     PRES_HOME,
     PRES_UNKNOWN,
+    PS5_MENU_TITLE,
     SUB_GAME_DEFAULT,
     SUB_GAME_GRIND,
     SUB_GAME_HEADSET,
@@ -208,6 +211,11 @@ def title_present(raw: Optional[str]) -> bool:
     if raw is None:
         return False
     return str(raw).strip().lower() not in NO_TITLE_VALUES
+
+
+def ps5_in_menu(raw: str | None) -> bool:
+    """True nur beim ausdrücklichen PS5-Menü, nicht bei fehlendem Titel."""
+    return raw is not None and str(raw).strip().lower() == PS5_MENU_TITLE
 
 
 # --------------------------------------------------------------------------- #
@@ -406,7 +414,7 @@ def appletv_active(state: Optional[str]) -> bool:
 
 
 def appletv_playing(state: Optional[str]) -> bool:
-    """Nur echte Wiedergabe darf einen aktiven Gaming-Grind verdrängen."""
+    """Nur echte Wiedergabe darf Gaming-Grind oder eine PS5 ohne Spiel verdrängen."""
     return state == "playing"
 
 
@@ -576,9 +584,9 @@ def detect_gaming(
 
     - PS5: gültige Nutzung ⇒ Gaming-Szenario. Nur ein belastbarer
       Classifier-Raw-Titel darf dessen Enum anwenden; ein unabhängiger
-      PSN-/Player-Titel ist keine Klassifikation. R6: kein Classifier-Titel
-      (Menü/Pending) → gaming_grind; lief schon eine
-      Session (sticky_gaming_sub gesetzt) → letzten Subcontext halten.
+      PSN-/Player-Titel ist keine Klassifikation. R6: ausdrückliches Menü →
+      immer gaming_default. Titel fehlt nur → letzten Subcontext der Session
+      halten (sticky_gaming_sub), in einer neuen Session gaming_default.
     - Switch: gedockt ⇒ gaming_default (kein Titel-Signal).
     - PC: NUR über die Titel-Ebene — ETM-Raw vorhanden ∧ ≠ "No Game" (B2-Gate).
       pc_active (Plug) allein ist KEIN Gaming (das war der B2-Bug).
@@ -587,12 +595,12 @@ def detect_gaming(
         has_title = title_present(inp.ps5_raw)
         if has_title:
             sub = _sub_from_enum(inp.ps5_enum)
-        elif sticky_gaming_sub is not None:
+        elif sticky_gaming_sub is not None and not ps5_in_menu(inp.ps5_raw):
             # R6-Edge: Titel fällt WÄHREND der Session weg → sticky halten.
             sub = sticky_gaming_sub
         else:
-            # R6: PS5 an, kein Titel (Menü) → grind, nicht default.
-            sub = SUB_GAME_GRIND
+            # R6: Menü oder neue Session ohne Titel → Kino, nicht grind.
+            sub = SUB_GAME_DEFAULT
         return sub, GS_TV, GP_PS5, sub == SUB_GAME_HEADSET
     if inp.switch_dock:
         return SUB_GAME_DEFAULT, GS_TV, GP_SWITCH, False
@@ -600,6 +608,23 @@ def detect_gaming(
         sub = _sub_from_enum(inp.pc_enum)
         return sub, GS_PC, GP_PC, sub == SUB_GAME_HEADSET
     return None
+
+
+def ps5_without_game(
+    inp: Inputs, sticky_gaming_sub: str | None, sticky_from_title: bool
+) -> bool:
+    """True, wenn in dieser PS5-Session gerade kein Spiel bekannt ist.
+
+    Trennt Menü/Pending von einem klassifizierten Spiel mit PSN-Aussetzer. Beide
+    können gaming_default ergeben, aber nur das Menü weicht Apple TV.
+    """
+    if title_present(inp.ps5_raw):
+        return False
+    return (
+        ps5_in_menu(inp.ps5_raw)
+        or sticky_gaming_sub is None
+        or not sticky_from_title
+    )
 
 
 def hold_ps5_on(
@@ -644,7 +669,7 @@ def hold_ps5_on(
 def detect_streaming(inp: Inputs, app_map: dict[str, str]) -> Optional[str]:
     # Context truth is broader than playback truth: native idle/paused with a
     # valid Apple-TV session is still streaming context. G10 below keeps only
-    # actual playing eligible to displace gaming_grind.
+    # actual playing eligible to displace gaming_grind or a PS5 without a game.
     if not appletv_in_use(inp):
         return None
     app = inp.atv_app_id
@@ -674,12 +699,14 @@ def decide(
     app_map: Optional[dict[str, str]] = None,
     pre_atv: Optional[tuple[str, str]] = None,
     sticky_gaming_sub: Optional[str] = None,
+    sticky_from_title: bool = True,
 ) -> MediaState:
     """Leitet den Media-Context aus den Roh-Quellen ab. Entscheidet keine Aktion.
 
     `pre_atv` = (context, subcontext) vor ATV-Aktivierung (System-App-Rollback);
     `sticky_gaming_sub` = letzter Gaming-Subcontext der laufenden PS5-Session
-    (R6-Edge). Beides hält der Coordinator — die Funktion bleibt pure.
+    (R6-Edge); `sticky_from_title` = dieser Wert stammt von einem klassifizierten
+    Spiel, nicht vom Menü. Alles hält der Coordinator — die Funktion bleibt pure.
     """
     if app_map is None:
         app_map = DEFAULT_APPLETV_APP_MAP
@@ -740,26 +767,34 @@ def decide(
 
     if d.context == CTX_IDLE:
         # Apple-TV idle/paused may retain streaming context, but G10 keeps
-        # actual playing as the only state that can displace gaming_grind.
+        # actual playing as the only state that can displace gaming_grind or a
+        # PS5 without a game (menu/pending, #36).
         # Private Time was already handled above.
         g = detect_gaming(inp, sticky_gaming_sub)
         stream_sub = detect_streaming(inp, app_map)
-        stream_beats_grind = (
+        ps5_idle = g is not None and g[2] == GP_PS5 and ps5_without_game(
+            inp, sticky_gaming_sub, sticky_from_title
+        )
+        stream_beats_gaming = (
             appletv_playing(inp.atv_state)
             and stream_sub is not None
             and g is not None
-            and g[0] == SUB_GAME_GRIND
+            and (g[0] == SUB_GAME_GRIND or ps5_idle)
             and inp.foreground != DEV_PS5
         )
         foreground_stream = (
             stream_sub is not None and inp.foreground == DEV_APPLETV
             and (g is None or g[2] == GP_PS5)
         )
-        if stream_beats_grind or foreground_stream:
+        if stream_beats_gaming or foreground_stream:
             d.context = CTX_STREAMING
             d.subcontext = stream_sub
             d.device = DEV_APPLETV
-            reasons.append(f"streaming_over_grind:{inp.atv_app_id}" if stream_beats_grind else "foreground:appletv")
+            if stream_beats_gaming:
+                over = "ps5_menu" if ps5_idle else "grind"
+                reasons.append(f"streaming_over_{over}:{inp.atv_app_id}")
+            else:
+                reasons.append("foreground:appletv")
         elif g is not None:
             sub, gs, gp, headset = g
             d.context = CTX_GAMING

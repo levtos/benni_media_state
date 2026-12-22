@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.9 — PS5-Menü gilt als Kino
+
+- Ist die PS5 an und läuft kein Spiel, gilt jetzt der Kino-Modus. Die Musik läuft
+  im PS5-Menü also nicht mehr weiter. Grund: Filme und Videos auf der PS5 lassen
+  sich nicht zuverlässig vom Menü unterscheiden.
+- Erst ein als Grind eingestuftes Spiel lässt die HomePods wieder laufen. Zurück
+  im Menü gilt wieder Kino, auch direkt nach einem Grind- oder Headset-Spiel.
+- Fällt der Spieltitel nur kurz aus, bleibt der Modus des laufenden Spiels.
+- Läuft auf dem Apple TV etwas, während die PS5 nur im Menü steht, gewinnt
+  weiterhin Apple TV. Zeigt der Fernseher die PS5, gewinnt die PS5.
+- Das ersetzt die Menü-Regel aus 0.14.6.
+
 ## 0.14.8 — TV-Start mit Apple TV ohne Wartezeit
 
 - Zeigt der LG beim Einschalten den Eingang Apple TV, gilt der TV-Kontext schon

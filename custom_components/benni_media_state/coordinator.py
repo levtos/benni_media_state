@@ -10,9 +10,10 @@ Binding-Auflösung = options ▶ data ▶ PROFILE_PREFILL[profile].
 
 Phase 3 (FLEET-30): baut den vollen Context-Snapshot (TV/ATV/PS5/Switch/PC/
 Denon/HomePods + ETM-Raw/Enum + Quiet- und private_time-Inputs) und hält die
-zwei zustandsbehafteten Krücken, damit logic.decide() pure bleibt:
+zustandsbehafteten Krücken, damit logic.decide() pure bleibt:
 - `_pre_atv`: letztes Nicht-ATV-Szenario (System-App-Rollback),
-- `_sticky_gaming_sub`: letzter PS5-Subcontext der laufenden Session (R6-Edge).
+- `_sticky_gaming_sub`: letzter PS5-Subcontext der laufenden Session (R6-Edge),
+- `_sticky_from_title`: ob dieser Wert von einem Spiel stammt oder vom Menü.
 """
 from __future__ import annotations
 
@@ -136,6 +137,7 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Zustandskrücken für die pure decide() (siehe Modul-Docstring).
         self._pre_atv: tuple[str, str] | None = None
         self._sticky_gaming_sub: str | None = None
+        self._sticky_from_title = False
         # Manueller Subcontext-Override (Service-Fläche, optional).
         self._manual_nudge: str | None = None
         # Away-Gate ON-Debounce: monotone Startzeit des aktuellen Away-Fensters.
@@ -758,6 +760,7 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             inputs,
             pre_atv=self._pre_atv,
             sticky_gaming_sub=self._sticky_gaming_sub,
+            sticky_from_title=self._sticky_from_title,
         )
         # Pre-ATV-Szenario nachführen: solange das primäre Gerät NICHT der
         # Apple TV ist, ist das aktuelle Szenario der Rollback-Kandidat.
@@ -766,9 +769,12 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if new_pre != self._pre_atv:
                 self._pre_atv = new_pre
                 self._persist_pre_atv()  # OQ-2: über Neustarts halten
-        # R6-Sticky: laufende PS5-Session merkt sich ihren Subcontext;
-        # Session-Ende setzt zurück (nächstes Menü startet wieder bei grind).
+        # R6-Sticky: laufende PS5-Session merkt sich ihren Subcontext. Ein
+        # Menü-Tick setzt ihn auf gaming_default, das Session-Ende setzt zurück.
         if state.context == CTX_GAMING and state.gaming_platform == GP_PS5:
+            self._sticky_from_title = not logic.ps5_without_game(
+                inputs, self._sticky_gaming_sub, self._sticky_from_title
+            )
             self._sticky_gaming_sub = state.subcontext
         else:
             self._sticky_gaming_sub = None

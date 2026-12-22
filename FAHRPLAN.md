@@ -12,7 +12,7 @@ Hub + Auto-Bind + WS-Contract + Vanilla-Panel. **Keine Fachlogik.**
 
 - Context-Teil aus `benni_media_context` gecarvt (detect_* + decide), HA-frei.
 - B2-Gate FINAL (Titel-Ebene via ETM-Raw, Enum = Sound-Mode) + R6 (PS5-Menü
-  → grind, Sticky-Edge).
+  → grind, Sticky-Edge). Seit 0.14.9 gilt das PS5-Menü als Kino (#36).
 - Quiet entkoppelt (FLEET-31): Detection bleibt L1, schaltet kein Szenario.
 - private_time: Stash-Streams / ETM-Stash-Enum (FLEET-43) / manueller Schalter.
 - Volles Quellmodell + Live-Prefill (benni), Debounce 4 s.

@@ -62,6 +62,29 @@ binding. No change is based on the superseded frozen-player claim in #15.
 - Missing or unknown inputs, other TV inputs, the watt fallback and
   `tv_candidate` still wait 20 seconds. PS5 priority and shutdown are unchanged.
 
+### PS5 menu counts as cinema (0.14.9)
+
+Benni decided this on 2026-12-22. It replaces the menu/pending part of the
+issue-29 contract, because disc and video playback on the PS5 cannot be told
+apart from the menu (measurements in issues 32 and 33).
+
+| Classifier raw title | Subcontext |
+|---|---|
+| Valid title | Its enum: 0 default, 1 and 3 grind, 2 headset |
+| `Browsing the menu` (any case) | Always `gaming_default`, also after a game |
+| Empty, `idle`, `unknown`, `unavailable`, `No Game` during a session | Keep the last subcontext |
+| The same values in a new session | `gaming_default` |
+
+- A menu tick stores `gaming_default` as the sticky value. A game started
+  afterwards uses its own enum at once.
+- Actual Apple TV playback still displaces a PS5 without a game, and a PS5
+  foreground still wins. The coordinator remembers whether the sticky value came
+  from a classified title. A `gaming_default` game with a short title dropout is
+  therefore not mistaken for the menu.
+- The reason `streaming_over_ps5_menu` marks this case;
+  `streaming_over_grind` remains for a classified grind game.
+- No timer, option or entity was added.
+
 Tests cover the pure decisions and actual coordinator callbacks with fake HA
 states and a deterministic clock. Production bindings and acoustic behavior
 remain Benni's Live gate. No HA reload, installation or device action occurs.

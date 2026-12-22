@@ -9,8 +9,9 @@
   nicht. `idle` und `paused` sind dabei nur Kontext, niemals ein automatischer
   Musikstart.
 - `PS5` gewinnt vor TV; echtes Apple-TV-`playing` folgt dem bestehenden G10-
-  Sondervertrag und kann nur den PS5-`gaming_grind` verdrängen. Bei Apple-TV-
-  `idle`/`paused` bleibt `gaming_grind` daher vorrangig.
+  Sondervertrag und kann nur den PS5-`gaming_grind` oder eine PS5 ohne
+  laufendes Spiel verdrängen. Bei Apple-TV-`idle`/`paused` bleibt die PS5 daher
+  vorrangig. Seit 0.14.9 gilt die PS5 ohne Spiel als `gaming_default` (#36).
 - Ein TV-only-Kaltstart kann aus dem TV-Master den expliziten Rohstatus
   `tv_candidate` liefern. Dieser Status ist noch kein bestätigter TV-Kontext und
   setzt weder `is_powered` noch `media_context` auf aktiv. Der Media State hält
@@ -32,8 +33,8 @@
 Das reviewed Media-Lastenheft R7a/G10 formuliert enger, dass `idle`/`paused`
 keinen Streaming-Kontext erzeugen. Der Review-Nachtrag zu Issue #21 präzisiert
 dies in zwei Ebenen: `idle`/`paused` dürfen einen gültigen Apple-TV-Kontext
-anzeigen, dürfen aber weiterhin niemals `gaming_grind` verdrängen und keine
-Musik-Aktion starten. Diese Änderung bleibt auf Kontext-Erkennung begrenzt;
+anzeigen, dürfen aber weiterhin niemals `gaming_grind` oder eine PS5 ohne Spiel
+verdrängen und keine Musik-Aktion starten. Diese Änderung bleibt auf Kontext-Erkennung begrenzt;
 Policy-, Owner-, Resume- und Apply-Verträge werden nicht geändert.
 
 ## Bewusste Grenzen
@@ -48,5 +49,5 @@ keine Live-/HA-Änderung.
 - `Levtos/benni_media_state#21`
 - `Levtos/benni-core-devices#41`
 - G10/R7a im Media-Lastenheft: tatsächliches Apple-TV-`playing` verdrängt den
-  Gaming-Grind; `idle` und `paused` tun dies nicht. Die Kontext-Erweiterung und
+  Gaming-Grind und eine PS5 ohne Spiel; `idle` und `paused` tun dies nicht. Die Kontext-Erweiterung und
   diese Prioritätsgrenze sind durch Regressionstests abgedeckt.
