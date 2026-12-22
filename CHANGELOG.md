@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.8 — TV-Start mit Apple TV ohne Wartezeit
+
+- Zeigt der LG beim Einschalten den Eingang Apple TV, gilt der TV-Kontext schon
+  nach rund 2 Sekunden statt nach 22 Sekunden. Die Musik kann dadurch bereits im
+  Apple-TV-Menü ausgehen.
+- Ohne erkannte Quelle und bei anderen TV-Eingängen bleibt die Wartezeit von
+  20 Sekunden bestehen. PS5 und Ausschalten verhalten sich wie bisher.
+
 ## 0.14.7 — Ignore PS5 rest-mode downloads in screen arbitration
 
 - Confirmed TV off ends PS5 gaming and Apple TV streaming after the normal

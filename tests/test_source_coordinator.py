@@ -297,3 +297,91 @@ def test_short_webos_off_does_not_override_confirmed_tv_master(runtime):
     advance(5)
     assert coord.data["context"] == C.CTX_IDLE
     assert coord.data["source_arbitration"]["grace_expired"] is True
+
+
+# --------------------------------------------------------------------------- #
+# TV-Start mit Apple-TV-Eingang (0.14.8)
+# --------------------------------------------------------------------------- #
+def _tv_start(put, coord, source, atv="paused"):
+    attrs = {} if source is None else {"source": source}
+    put(C.CONF_TV_MASTER, "active", is_active=True)
+    put(C.CONF_TV_PLAYER, "on", **attrs)
+    put(C.CONF_APPLETV_PLAYER, atv)
+    coord._on_state_change(None)
+
+
+@pytest.mark.parametrize("atv", ["paused", "idle"])
+def test_tv_start_on_apple_input_is_released_after_the_debounce(runtime, atv):
+    coord, _, put, advance = runtime
+    _tv_start(put, coord, "Apple OTT", atv)
+    advance(1.9)
+    assert coord.data.get("context") != C.CTX_TV
+    advance(2)
+    assert coord.data["context"] == C.CTX_TV
+    advance(30)
+    assert coord.data["context"] == C.CTX_TV
+
+
+@pytest.mark.parametrize("source", [None, "unknown", "HDMI 4"])
+def test_tv_start_without_known_source_still_waits(runtime, source):
+    coord, _, put, advance = runtime
+    _tv_start(put, coord, source)
+    advance(21.9)
+    assert coord.data["context"] == C.CTX_IDLE
+    advance(22)
+    assert coord.data["context"] == C.CTX_TV
+
+
+def test_tv_start_on_other_tv_input_still_waits(runtime):
+    coord, _, put, advance = runtime
+    _tv_start(put, coord, "ARD")
+    advance(21.9)
+    assert coord.data["context"] == C.CTX_IDLE
+    advance(22)
+    assert coord.data["context"] == C.CTX_TV
+
+
+def test_tv_start_on_ps5_input_is_gaming_after_the_debounce(runtime):
+    coord, _, put, advance = runtime
+    _tv_start(put, coord, "PlayStation 5")
+    advance(2)
+    assert (coord.data["context"], coord.data["device"]) == (C.CTX_GAMING, C.DEV_PS5)
+
+
+def test_source_loss_during_startup_does_not_release_early(runtime):
+    """Apple TV nur noch aus der Grace geliehen → der Startschutz gilt weiter."""
+    coord, _, put, advance = runtime
+    _tv_start(put, coord, "Apple OTT")
+    advance(1)
+    put(C.CONF_TV_PLAYER, "on")
+    coord._on_state_change(None)
+    advance(2)
+    assert coord.data["source_arbitration"]["grace_active"] is True
+    assert coord.data["source_arbitration"]["foreground_source"] == C.DEV_APPLETV
+    assert coord.data["context"] == C.CTX_IDLE
+    advance(21.9)
+    assert coord.data["context"] == C.CTX_IDLE
+    advance(22)
+    assert coord.data["context"] == C.CTX_TV
+
+
+@pytest.mark.parametrize("tv_off", [
+    lambda put: put(C.CONF_TV_MASTER, "off", is_active=False),
+    lambda put: (put(C.CONF_TV_PLAYER, "off"), put(C.CONF_TV_MASTER, "off", is_active=False)),
+])
+def test_tv_off_after_streaming_goes_idle_and_rearms_the_startup(runtime, tv_off):
+    coord, _, put, advance = runtime
+    _tv_start(put, coord, "Apple OTT", "playing")
+    advance(60)
+    assert coord.data["context"] == C.CTX_STREAMING
+    tv_off(put)
+    coord._on_state_change(None)
+    advance(62)
+    assert coord.data["context"] == C.CTX_IDLE
+    assert coord._tv_start_since is None
+    # Nächster Start ohne Quelle beginnt wieder mit dem vollen Fenster.
+    _tv_start(put, coord, None)
+    advance(83.9)
+    assert coord.data["context"] == C.CTX_IDLE
+    advance(84)
+    assert coord.data["context"] == C.CTX_TV

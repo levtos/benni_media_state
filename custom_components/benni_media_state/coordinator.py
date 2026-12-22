@@ -145,7 +145,8 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Audio-/Licht-Kette nicht abreißt. Siehe logic.hold_ps5_on.
         self._ps5_on_since: float | None = None
         # TV-Start-Stabilisierung: ein TV-Signal wird erst nach 20 s als TV-
-        # Kontext zugelassen; ein sauberes Off verwirft das Fenster.
+        # Kontext zugelassen (bei bestätigtem Apple-TV-Eingang sofort); ein
+        # sauberes Off verwirft das Fenster.
         self._tv_start_since: float | None = None
         self._foreground = logic.ForegroundSource()
         self._cancel_source_deadline: CALLBACK_TYPE | None = None
@@ -632,13 +633,18 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # den Subcontext weiterhin aus dem Player-`source`-Attribut.
         tv_active_raw, tv_power = self._tv_active()
         # TV-Start: Master/Player/Watt liefern nur ein Roh-Signal; der TV-
-        # Kontext wird erst nach dem stabilen 20-s-Fenster freigegeben.
+        # Kontext wird erst nach dem stabilen 20-s-Fenster freigegeben. Ausnahme:
+        # der LG zeigt aktuell Apple TV (nicht nur geliehen aus der Source-Grace).
         tv_signal = not tv_off and (tv_active_raw or tv_power is True)
         tv_active, self._tv_start_since = logic.stabilize_tv_start(
             tv_signal,
             self._tv_start_since,
             time.monotonic(),
             TV_START_STABILIZATION_SECONDS,
+            appletv_confirmed=(
+                self._foreground.current == DEV_APPLETV
+                and self._foreground.lost_at is None
+            ),
         )
         if tv_power is not None:
             tv_power = tv_active
