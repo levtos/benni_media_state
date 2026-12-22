@@ -182,8 +182,12 @@ ENUM_MEDIA_MUTE: Final = 2
 # unknown/unavailable/leer als „kein Titel". Fehlte "idle" hier, wertete der
 # PC-Gaming-Gate (nur Titel-Ebene) den Leerlauf-String als echten Titel und
 # löste fälschlich gaming:pc → entertainment_active → Bias Light aus (v2.11.0).
+#
+# Das PS5-Menü ist ebenfalls kein Titel, aber anders als die übrigen Werte eine
+# klare Aussage („kein Spiel läuft") und kein möglicher PSN-Aussetzer (#36).
+PS5_MENU_TITLE: Final = "browsing the menu"
 NO_TITLE_VALUES: Final = frozenset(
-    {"", "no game", "idle", "unknown", "unavailable", "none", "browsing the menu"}
+    {"", "no game", "idle", "unknown", "unavailable", "none", PS5_MENU_TITLE}
 )
 
 # Apple-TV-System-Apps → Rollback aufs Pre-ATV-Szenario (Home, Settings, …).

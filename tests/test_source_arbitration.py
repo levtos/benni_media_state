@@ -32,7 +32,7 @@ def test_ps5_foreground_wins_even_before_ps5_player_reports_on(playback):
     source.update(True, False, "Apple OTT", 0)
     source.update(True, False, "PlayStation 5", 1)
     state = L.decide(L.Inputs(atv_state=playback, foreground=source.current, streaming_confirmed=True))
-    assert (state.context, state.device, state.subcontext) == (C.CTX_GAMING, C.DEV_PS5, C.SUB_GAME_GRIND)
+    assert (state.context, state.device, state.subcontext) == (C.CTX_GAMING, C.DEV_PS5, C.SUB_GAME_DEFAULT)
     assert source.reason == "source_changed"
 
 

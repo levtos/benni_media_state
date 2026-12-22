@@ -279,7 +279,7 @@ def test_tv_off_ends_ps5_session_before_psn_updates_and_clears_holds(runtime):
     coord._on_state_change(None)
     advance(8)
     assert coord.data["gaming_platform"] == C.GP_PS5
-    assert coord.data["subcontext"] == C.SUB_GAME_GRIND
+    assert coord.data["subcontext"] == C.SUB_GAME_DEFAULT
 
 
 def test_short_webos_off_does_not_override_confirmed_tv_master(runtime):
@@ -385,3 +385,92 @@ def test_tv_off_after_streaming_goes_idle_and_rearms_the_startup(runtime, tv_off
     assert coord.data["context"] == C.CTX_IDLE
     advance(84)
     assert coord.data["context"] == C.CTX_TV
+
+
+# --------------------------------------------------------------------------- #
+# PS5-Menü gilt als Kino (0.14.9, #36)
+# --------------------------------------------------------------------------- #
+MENU = "Browsing the menu"
+
+
+def _ps5_session(runtime, source="PlayStation 5"):
+    """Laufende PS5-Session; liefert einen Schritt „neuer Raw-Titel, 2 s später"."""
+    coord, clock, put, advance = runtime
+    put(C.CONF_TV_MASTER, "active", is_active=True)
+    put(C.CONF_TV_PLAYER, "on", **({"source": source} if source else {}))
+    put(C.CONF_PS5_ACTIVE, "active", is_active=True)
+    put(C.CONF_PS5_PLAYER, "on")
+
+    def step(raw, enum=0):
+        put(C.CONF_PS5_RAW, raw)
+        put(C.CONF_PS5_ENUM, str(enum))
+        coord._on_state_change(None)
+        advance(clock.now + 2)
+        return coord.data["subcontext"]
+
+    return step
+
+
+def test_ps5_start_menu_grind_menu_and_tv_off(runtime):
+    coord, clock, put, advance = runtime
+    step = _ps5_session(runtime)
+    assert step("idle") == C.SUB_GAME_DEFAULT
+    assert step(MENU) == C.SUB_GAME_DEFAULT
+    assert coord._sticky_gaming_sub == C.SUB_GAME_DEFAULT
+    assert step("fixture grind game", 1) == C.SUB_GAME_GRIND
+    assert step(MENU) == C.SUB_GAME_DEFAULT
+    assert coord._sticky_gaming_sub == C.SUB_GAME_DEFAULT
+
+    put(C.CONF_TV_MASTER, "off", is_active=False)
+    coord._on_state_change(None)
+    advance(clock.now + 2)
+    assert (coord.data["context"], coord.data["subcontext"]) == (C.CTX_IDLE, C.SUB_NONE)
+    assert coord._sticky_gaming_sub is None
+
+
+@pytest.mark.parametrize("dropout", ["idle", "unavailable"])
+def test_ps5_grind_survives_a_title_dropout_but_not_the_menu(runtime, dropout):
+    step = _ps5_session(runtime)
+    assert step("fixture grind game", 1) == C.SUB_GAME_GRIND
+    assert step(dropout) == C.SUB_GAME_GRIND
+    assert step(dropout) == C.SUB_GAME_GRIND
+    assert step(MENU) == C.SUB_GAME_DEFAULT
+    assert step(dropout) == C.SUB_GAME_DEFAULT
+
+
+def test_ps5_headset_game_after_the_menu(runtime):
+    coord, *_ = runtime
+    step = _ps5_session(runtime)
+    assert step(MENU) == C.SUB_GAME_DEFAULT
+    assert step("fixture headset game", 2) == C.SUB_GAME_HEADSET
+    assert coord.data["headset_active"] is True
+
+
+@pytest.mark.parametrize("raw", [MENU, "idle"])
+def test_appletv_playing_beats_ps5_menu_even_after_several_ticks(runtime, raw):
+    """Der vom Menü gemerkte Wert darf nicht wie ein laufendes Spiel wirken."""
+    coord, _, put, _ = runtime
+    step = _ps5_session(runtime, source=None)
+    for _tick in range(3):
+        assert step(raw) == C.SUB_GAME_DEFAULT
+    put(C.CONF_APPLETV_PLAYER, "playing", app_id="com.netflix.Netflix")
+    step(raw)
+    assert (coord.data["context"], coord.data["device"]) == (C.CTX_STREAMING, C.DEV_APPLETV)
+
+
+def test_appletv_playing_does_not_beat_a_default_game_during_a_dropout(runtime):
+    coord, _, put, _ = runtime
+    step = _ps5_session(runtime, source=None)
+    assert step("fixture default game", 0) == C.SUB_GAME_DEFAULT
+    put(C.CONF_APPLETV_PLAYER, "playing", app_id="com.netflix.Netflix")
+    for _tick in range(3):
+        assert step("idle") == C.SUB_GAME_DEFAULT
+        assert coord.data["device"] == C.DEV_PS5
+
+
+def test_ps5_menu_in_foreground_beats_appletv_playing(runtime):
+    coord, _, put, _ = runtime
+    step = _ps5_session(runtime)
+    put(C.CONF_APPLETV_PLAYER, "playing", app_id="com.netflix.Netflix")
+    assert step(MENU) == C.SUB_GAME_DEFAULT
+    assert coord.data["device"] == C.DEV_PS5

@@ -3,8 +3,8 @@
 Deckt die Board-Vorgaben ab:
 - B2-Gate FINAL: PC-Gaming nur über die Titel-Ebene (ETM-Raw ≠ "No Game");
   Enum wählt nur den Sound-Mode-Subcontext (Enum 0 = gültiges Spiel).
-- R6: PS5 an + Titel leer (Menü) → gaming_grind; Titel leer WÄHREND Session
-  → letzter Subcontext sticky.
+- R6: PS5 an ohne Spiel (Menü/Pending) → gaming_default; Titel fällt WÄHREND
+  der Session weg → letzter Subcontext sticky, außer im ausdrücklichen Menü.
 - FLEET-31: Quiet ist vom Szenario entkoppelt (kein CTX_PRIVATE mehr durch
   Quiet); private_time hat eigene ODER-Trigger (Stash/TC-Stash/manuell).
 - Basis-Szenarien (TV/ATV/Rollback/audio_only) wie Toolbox.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import bms_const as C
 import bms_logic as L
+import pytest
 
 
 def _inp(**kw):
@@ -303,11 +304,11 @@ def test_ps5_title_enum_zero_is_default():
     assert d.subcontext == C.SUB_GAME_DEFAULT
 
 
-def test_r6_ps5_menu_defaults_to_grind():
-    # PS5 an, kein Titel (Menü) → gaming_grind, NICHT gaming_default.
+def test_r6_ps5_without_title_defaults_to_cinema():
+    # PS5 an, kein Titel → gaming_default (Kino), NICHT gaming_grind (#36).
     d = L.decide(_inp(ps5_on=True, ps5_raw="No Game"))
     assert d.context == C.CTX_GAMING
-    assert d.subcontext == C.SUB_GAME_GRIND
+    assert d.subcontext == C.SUB_GAME_DEFAULT
 
 
 def test_r6_title_drop_during_session_is_sticky():
@@ -319,12 +320,12 @@ def test_r6_title_drop_during_session_is_sticky():
 
 def test_ps5_player_title_does_not_replace_classifier_raw():
     # Ein PSN-/Player-Titel ist keine belastbare Classifier-Auflösung. Solange
-    # ETM-Raw fehlt, bleibt die musikverträgliche Pending-Semantik aktiv.
+    # ETM-Raw fehlt, gilt die PS5 als „ohne Spiel" (Kino).
     d = L.decide(_inp(ps5_on=True, ps5_title="Returnal", ps5_enum=0))
-    assert d.subcontext == C.SUB_GAME_GRIND
+    assert d.subcontext == C.SUB_GAME_DEFAULT
 
 
-def test_ps5_menu_title_does_not_apply_default_enum_or_stop_music():
+def test_ps5_menu_player_title_counts_as_cinema_while_music_plays():
     d = L.decide(
         _inp(
             ps5_on=True,
@@ -334,7 +335,7 @@ def test_ps5_menu_title_does_not_apply_default_enum_or_stop_music():
             homepods_playing=True,
         )
     )
-    assert d.subcontext == C.SUB_GAME_GRIND
+    assert d.subcontext == C.SUB_GAME_DEFAULT
 
 
 def test_diablo_iv_classifier_one_keeps_grind_semantics():
@@ -345,7 +346,7 @@ def test_diablo_iv_classifier_one_keeps_grind_semantics():
 def test_ps5_disallowing_classification_applies_only_after_raw_title():
     pending = L.decide(_inp(ps5_on=True, ps5_title="Returnal", ps5_raw="idle", ps5_enum=2))
     classified = L.decide(_inp(ps5_on=True, ps5_raw="Returnal", ps5_enum=2))
-    assert pending.subcontext == C.SUB_GAME_GRIND
+    assert pending.subcontext == C.SUB_GAME_DEFAULT
     assert classified.subcontext == C.SUB_GAME_HEADSET
 
 
@@ -364,7 +365,93 @@ def test_stale_player_title_and_enum_do_not_steer_new_ps5_session():
         _inp(ps5_on=True, ps5_title="Previous Game", ps5_raw="idle", ps5_enum=2),
         sticky_gaming_sub=None,
     )
-    assert d.subcontext == C.SUB_GAME_GRIND
+    assert d.subcontext == C.SUB_GAME_DEFAULT
+
+
+# Menü = Kino (#36)
+MENU = "Browsing the menu"
+NO_TITLE = [None, "", "idle", "unknown", "unavailable", "No Game"]
+
+
+@pytest.mark.parametrize("raw", [MENU, MENU.upper(), f" {MENU.lower()} "])
+@pytest.mark.parametrize("sticky", [None, C.SUB_GAME_GRIND, C.SUB_GAME_HEADSET])
+def test_ps5_menu_is_always_cinema_and_never_sticky(raw, sticky):
+    # Das Enum darf im Menü ebenfalls nicht greifen.
+    d = L.decide(_inp(ps5_on=True, ps5_raw=raw, ps5_enum=1), sticky_gaming_sub=sticky)
+    assert d.context == C.CTX_GAMING
+    assert d.subcontext == C.SUB_GAME_DEFAULT
+    assert d.headset_active is False
+
+
+@pytest.mark.parametrize("raw", NO_TITLE)
+def test_ps5_missing_title_is_cinema_in_a_new_session(raw):
+    d = L.decide(_inp(ps5_on=True, ps5_raw=raw, ps5_enum=1))
+    assert d.subcontext == C.SUB_GAME_DEFAULT
+
+
+@pytest.mark.parametrize("raw", NO_TITLE)
+@pytest.mark.parametrize("sticky", [C.SUB_GAME_GRIND, C.SUB_GAME_HEADSET, C.SUB_GAME_DEFAULT])
+def test_ps5_missing_title_keeps_the_running_game(raw, sticky):
+    d = L.decide(_inp(ps5_on=True, ps5_raw=raw), sticky_gaming_sub=sticky)
+    assert d.subcontext == sticky
+
+
+@pytest.mark.parametrize("enum, expected", [
+    (0, C.SUB_GAME_DEFAULT),
+    (1, C.SUB_GAME_GRIND),
+    (2, C.SUB_GAME_HEADSET),
+    (3, C.SUB_GAME_GRIND),
+])
+def test_ps5_game_after_menu_gets_its_own_enum(enum, expected):
+    d = L.decide(
+        _inp(ps5_on=True, ps5_raw="fixture game", ps5_enum=enum),
+        sticky_gaming_sub=C.SUB_GAME_DEFAULT, sticky_from_title=False,
+    )
+    assert d.subcontext == expected
+
+
+def _atv_playing(raw, foreground=None):
+    return _inp(
+        ps5_on=True, ps5_raw=raw, foreground=foreground,
+        atv_state="playing", atv_app_id="com.netflix.Netflix",
+    )
+
+
+@pytest.mark.parametrize("raw, sticky, from_title", [
+    (MENU, None, False),                    # Start direkt ins Menü
+    (MENU, C.SUB_GAME_DEFAULT, True),       # Menü nach einem Kinospiel
+    (MENU, C.SUB_GAME_HEADSET, True),       # Menü nach einem Headset-Spiel
+    ("idle", None, False),                  # neue Session ohne Titel
+    ("idle", C.SUB_GAME_DEFAULT, False),    # Menü, danach fehlt der Titel
+])
+def test_appletv_playing_beats_ps5_without_game(raw, sticky, from_title):
+    d = L.decide(_atv_playing(raw), sticky_gaming_sub=sticky, sticky_from_title=from_title)
+    assert (d.context, d.device) == (C.CTX_STREAMING, C.DEV_APPLETV)
+    assert "streaming_over_ps5_menu:com.netflix.Netflix" in d.active_reasons
+
+
+@pytest.mark.parametrize("sticky", [C.SUB_GAME_DEFAULT, C.SUB_GAME_HEADSET])
+def test_appletv_playing_does_not_beat_a_game_during_a_title_dropout(sticky):
+    d = L.decide(_atv_playing("idle"), sticky_gaming_sub=sticky, sticky_from_title=True)
+    assert (d.context, d.subcontext) == (C.CTX_GAMING, sticky)
+
+
+def test_ps5_menu_in_foreground_beats_appletv_playing():
+    d = L.decide(_atv_playing(MENU, foreground=C.DEV_PS5))
+    assert (d.context, d.device, d.subcontext) == (
+        C.CTX_GAMING, C.DEV_PS5, C.SUB_GAME_DEFAULT,
+    )
+
+
+@pytest.mark.parametrize("atv", ["idle", "paused"])
+def test_appletv_without_playback_does_not_beat_ps5_menu(atv):
+    d = L.decide(_inp(ps5_on=True, ps5_raw=MENU, atv_state=atv))
+    assert (d.context, d.subcontext) == (C.CTX_GAMING, C.SUB_GAME_DEFAULT)
+
+
+def test_appletv_playing_does_not_beat_switch_default():
+    d = L.decide(_inp(switch_dock=True, atv_state="playing"))
+    assert (d.context, d.gaming_platform) == (C.CTX_GAMING, C.GP_SWITCH)
 
 
 def test_switch_dock_is_gaming_default():
