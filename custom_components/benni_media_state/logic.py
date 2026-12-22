@@ -500,14 +500,20 @@ def stabilize_tv_start(
     started_at: Optional[float],
     now: float,
     window_seconds: float = TV_START_STABILIZATION_SECONDS,
+    appletv_confirmed: bool = False,
 ) -> tuple[bool, Optional[float]]:
     """Hold TV activation until the bounded startup window is complete.
 
     A clean off resets the window. Higher-priority Apple-TV/PS5 inputs are not
     gated here and therefore can win immediately while the TV is stabilizing.
+
+    ``appletv_confirmed`` (LG currently shows Apple TV) releases the TV at once;
+    the window keeps running underneath, so a later source loss falls back to it.
     """
     if not raw_active:
         return False, None
+    if appletv_confirmed:
+        return True, now if started_at is None else started_at
     if started_at is None:
         return False, now
     return now - started_at >= window_seconds, started_at

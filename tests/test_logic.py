@@ -66,6 +66,13 @@ def test_tv_start_on_off_on_requires_a_fresh_stabilization_window():
     assert active is True
 
 
+def test_confirmed_appletv_input_releases_the_tv_and_keeps_the_window_start():
+    assert L.stabilize_tv_start(True, None, 100.0, appletv_confirmed=True) == (True, 100.0)
+    assert L.stabilize_tv_start(True, 100.0, 105.0, appletv_confirmed=True) == (True, 100.0)
+    assert L.stabilize_tv_start(True, 100.0, 106.0) == (False, 100.0)
+    assert L.stabilize_tv_start(False, 100.0, 107.0, appletv_confirmed=True) == (False, None)
+
+
 def test_appletv_start_during_tv_stabilization_wins():
     tv_active, _ = L.stabilize_tv_start(True, None, 0.0)
     d = L.decide(_inp(tv_active=tv_active, atv_state="playing", atv_app_id="com.netflix.Netflix"))

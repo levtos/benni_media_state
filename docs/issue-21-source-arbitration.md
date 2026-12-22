@@ -20,6 +20,9 @@
 - TV wird erst nach 20 Sekunden stabiler Aktivität als TV-Kontext bestätigt.
   Ein Off innerhalb dieses Fensters verwirft den Start; Apple TV oder PS5
   werden während des Fensters sofort ausgewertet.
+- Ausnahme seit 0.14.8 (Entscheidung Benni): Zeigt der LG aktuell den Eingang
+  `Apple OTT`, entfällt das 20-Sekunden-Fenster. Der TV-Kontext gilt dann schon
+  im Apple-TV-Menü, auch wenn Apple TV noch `idle` oder `paused` meldet.
 - TV-Watt ist im Media-State nur der Fallback. Die gemeinsame On-Schwelle ist
   50 W; die eigentliche Quellen-Freshness und der WebOS/Watt-Konflikt gehören
   in den TV-Master von Core Devices.

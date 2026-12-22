@@ -17,6 +17,7 @@ device and subcontext. No Policy/Apply source arbitration is added.
   HA evidence; no new time-to-live for unchanged attributes is introduced.
 - The 20-second TV-only startup and 50-W fallback remain separate. A deadline
   callback now also completes startup without depending on another event.
+  Since 0.14.8 a current `Apple OTT` input skips this startup window, see below.
 - Authoritative inputs and explicit TV off use the configured short debounce
   without subsequent event rearming (default 2 seconds).
 - PS5 enum 3 consumes the preemptible-grind meaning specified in
@@ -49,6 +50,17 @@ binding. No change is based on the superseded frozen-player claim in #15.
 - PC activity and the existing B2 PC-title gate remain independent of TV
   power. The raw device contracts, watt thresholds and downstream policies
   retain their existing roles.
+
+### Apple TV input at startup (0.14.8)
+
+- When the LG currently reports `Apple OTT`, the TV context is released after
+  the normal short debounce, even if Apple TV is still idle or paused. Music may
+  therefore stop in the Apple TV menu. Benni decided this change.
+- The startup window keeps running in the background. A source borrowed during
+  the five-second grace does not count as confirmation. If the input is lost
+  within the first 20 seconds, the remaining window applies again.
+- Missing or unknown inputs, other TV inputs, the watt fallback and
+  `tv_candidate` still wait 20 seconds. PS5 priority and shutdown are unchanged.
 
 Tests cover the pure decisions and actual coordinator callbacks with fake HA
 states and a deterministic clock. Production bindings and acoustic behavior
