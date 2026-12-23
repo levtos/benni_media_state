@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.10 — Etagentür und Anruf dämpfen sofort
+
+- Geht die Etagentür auf oder klingelt das Festnetz, wird die Lautstärke ohne die
+  bisherigen 2 Sekunden Wartezeit gedämpft. Das Ende wirkt genauso schnell.
+- Gespräche am Festnetz zählen jetzt: Der Anrufsensor ist im Profil vorbelegt.
+- Alles andere, zum Beispiel ein Wechsel der Bildquelle, läuft wie bisher.
+
 ## 0.14.9 — PS5-Menü gilt als Kino
 
 - Ist die PS5 an und läuft kein Spiel, gilt jetzt der Kino-Modus. Die Musik läuft

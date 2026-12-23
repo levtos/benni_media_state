@@ -34,6 +34,13 @@ L1 Context/Feeder — Teil des `benni_*`-Fleets. Wird aus dem Legacy-Monolithen
 > Der Entity-Präfix folgt dem **Profil** (Device-Name, `has_entity_name`):
 > Route Benni → `…benni_media_state_*`, Route Eltern → `…eltern_media_state_*`.
 
+## Quiet-Mode ohne Wartezeit (seit 0.14.10)
+
+Änderungen an Etagentür, Anrufsensor oder externem Quiet-Signal setzen
+`quiet_mode` und `quiet_mode_reason` sofort. Alle anderen Felder folgen weiter
+dem Debounce-Fenster; `active_reasons` zieht mit diesem Lauf nach.
+`unavailable`/`unknown` zählt weder als offene Tür noch als aktiver Anruf.
+
 ## WebSocket
 
 `benni_media_state/get_status` → `{ profile, profile_label, bindings, data }` (für das Panel).
