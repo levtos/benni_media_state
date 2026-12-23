@@ -474,3 +474,200 @@ def test_ps5_menu_in_foreground_beats_appletv_playing(runtime):
     put(C.CONF_APPLETV_PLAYER, "playing", app_id="com.netflix.Netflix")
     assert step(MENU) == C.SUB_GAME_DEFAULT
     assert coord.data["device"] == C.DEV_PS5
+
+
+# --------------------------------------------------------------------------- #
+# Quiet-Trigger ohne Debounce (0.14.10, #38)
+# --------------------------------------------------------------------------- #
+QUIET_KEYS = ("quiet_mode", "quiet_mode_reason")
+QUIET_TRIGGERS = [(C.CONF_DOOR, "door_open"), (C.CONF_CALL, "call_active")]
+
+
+def _quiet_session(runtime):
+    """Berechneter Ausgangsstand; liefert „Entität ändert sich" mit Event-Daten."""
+    coord, _, put, _ = runtime
+    put(C.CONF_DOOR, "off")
+    put(C.CONF_CALL, "off")
+    coord.async_set_updated_data(coord._compute())
+
+    def change(key, value, **attrs):
+        put(key, value, **attrs)
+        coord._on_state_change(
+            types.SimpleNamespace(data={"entity_id": coord._entity_id(key)})
+        )
+
+    return change
+
+
+def _quiet(coord):
+    return tuple(coord.data[key] for key in QUIET_KEYS)
+
+
+def _published(coord, monkeypatch):
+    calls = []
+    original = coord.async_set_updated_data
+
+    def record(data):
+        calls.append(data)
+        original(data)
+
+    monkeypatch.setattr(coord, "async_set_updated_data", record)
+    return calls
+
+
+def test_call_sensor_is_prefilled_watched_and_overridable(runtime):
+    coord, *_ = runtime
+    prefill = "sensor.prisma_communication_call_active"
+    assert coord.bindings()[C.CONF_CALL] == prefill
+    assert prefill in coord._watched_entities()
+
+    coord.entry.options[C.CONF_CALL] = "binary_sensor.fixture_call"
+    assert coord.bindings()[C.CONF_CALL] == "binary_sensor.fixture_call"
+    assert "binary_sensor.fixture_call" in coord._watched_entities()
+    assert prefill not in coord._watched_entities()
+
+
+@pytest.mark.parametrize("key, reason", QUIET_TRIGGERS)
+def test_quiet_trigger_applies_and_clears_without_waiting(runtime, key, reason):
+    coord, _, _, advance = runtime
+    change = _quiet_session(runtime)
+
+    change(key, "on")
+    assert _quiet(coord) == (True, reason)
+    advance(2)
+    assert _quiet(coord) == (True, reason)
+    assert f"quiet:{reason}" in coord.data["active_reasons"]
+
+    change(key, "off")
+    assert _quiet(coord) == (False, None)
+    advance(4)
+    assert _quiet(coord) == (False, None)
+    assert f"quiet:{reason}" not in coord.data["active_reasons"]
+
+
+def test_external_quiet_signal_is_immediate_too(runtime):
+    coord, *_ = runtime
+    coord.entry.options[C.CONF_QUIET_EXTERNAL] = "binary_sensor.fixture_quiet"
+    change = _quiet_session(runtime)
+    change(C.CONF_QUIET_EXTERNAL, "on")
+    assert _quiet(coord) == (True, "quiet_mode_external")
+    change(C.CONF_QUIET_EXTERNAL, "off")
+    assert _quiet(coord) == (False, None)
+
+
+def test_call_end_with_open_door_switches_the_reason(runtime):
+    coord, *_ = runtime
+    change = _quiet_session(runtime)
+    change(C.CONF_DOOR, "on")
+    change(C.CONF_CALL, "on")
+    assert _quiet(coord) == (True, "call_active")
+    change(C.CONF_CALL, "off")
+    assert _quiet(coord) == (True, "door_open")
+
+
+@pytest.mark.parametrize("key, value, reason", [
+    (C.CONF_ACTIVITY_STATE, "sleep", "activity_sleep"),
+    (C.CONF_MEDIA_ENUM, "2", "classifier_media_mute"),
+])
+def test_door_close_keeps_other_quiet_reason(runtime, key, value, reason):
+    coord, _, put, _ = runtime
+    change = _quiet_session(runtime)
+    change(C.CONF_DOOR, "on")
+    # Noch nicht durch den Debounce gelaufen: der Sofortpfad liest den Ist-Wert.
+    put(key, value)
+    change(C.CONF_DOOR, "off")
+    assert _quiet(coord) == (True, reason)
+
+
+@pytest.mark.parametrize("key, reason", QUIET_TRIGGERS)
+def test_quiet_trigger_does_not_reveal_a_pending_tv_off(runtime, key, reason):
+    coord, clock, put, advance = runtime
+    change = _quiet_session(runtime)
+    _tv_start(put, coord, "Apple OTT", "playing")
+    advance(30)
+    assert coord.data["context"] == C.CTX_STREAMING
+
+    change(C.CONF_TV_MASTER, "off", is_active=False)
+    advance(31)
+    before = {k: v for k, v in coord.data.items() if k not in QUIET_KEYS}
+    change(key, "on")
+    assert _quiet(coord) == (True, reason)
+    assert {k: v for k, v in coord.data.items() if k not in QUIET_KEYS} == before
+
+    advance(31.9)
+    assert coord.data["context"] == C.CTX_STREAMING
+    advance(32)
+    assert coord.data["context"] == C.CTX_IDLE
+    assert _quiet(coord) == (True, reason)
+
+
+@pytest.mark.parametrize("key, reason", QUIET_TRIGGERS)
+def test_short_trigger_within_the_window_leaves_no_quiet(runtime, key, reason):
+    coord, _, _, advance = runtime
+    change = _quiet_session(runtime)
+    change(key, "on")
+    advance(1)
+    change(key, "off")
+    assert _quiet(coord) == (False, None)
+    advance(30)
+    assert _quiet(coord) == (False, None)
+    assert f"quiet:{reason}" not in coord.data["active_reasons"]
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+@pytest.mark.parametrize("key, reason", QUIET_TRIGGERS)
+def test_unavailable_trigger_is_not_quiet(runtime, key, reason, state):
+    coord, _, _, advance = runtime
+    change = _quiet_session(runtime)
+    change(key, state)
+    assert _quiet(coord) == (False, None)
+    change(key, "on")
+    assert _quiet(coord) == (True, reason)
+    change(key, state)
+    assert _quiet(coord) == (False, None)
+    advance(30)
+    assert _quiet(coord) == (False, None)
+
+
+@pytest.mark.parametrize("key, value, reason", [
+    (C.CONF_ACTIVITY_STATE, "sleep", "activity_sleep"),
+    (C.CONF_MEDIA_ENUM, "2", "classifier_media_mute"),
+])
+def test_other_sources_still_wait_for_the_debounce(runtime, key, value, reason):
+    coord, _, _, advance = runtime
+    change = _quiet_session(runtime)
+    change(key, value)
+    assert _quiet(coord) == (False, None)
+    advance(1.9)
+    assert _quiet(coord) == (False, None)
+    advance(2)
+    assert _quiet(coord) == (True, reason)
+
+
+def test_unchanged_quiet_is_not_republished(runtime, monkeypatch):
+    coord, *_ = runtime
+    change = _quiet_session(runtime)
+    change(C.CONF_CALL, "on")
+    calls = _published(coord, monkeypatch)
+    change(C.CONF_DOOR, "on")  # Grund bleibt call_active
+    change(C.CONF_CALL, "on")
+    assert calls == []
+
+
+def test_nothing_extra_before_the_first_state_or_without_event_data(runtime, monkeypatch):
+    coord, _, put, advance = runtime
+    calls = _published(coord, monkeypatch)
+    put(C.CONF_DOOR, "on")
+    door = types.SimpleNamespace(data={"entity_id": coord._entity_id(C.CONF_DOOR)})
+    coord._on_state_change(door)
+    assert calls == []
+    advance(2)
+    assert _quiet(coord) == (True, "door_open")
+
+    calls.clear()
+    put(C.CONF_DOOR, "off")
+    coord._on_state_change(None)
+    assert calls == []
+    assert _quiet(coord) == (True, "door_open")
+    advance(4)
+    assert _quiet(coord) == (False, None)

@@ -303,14 +303,35 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._source_debounce_fixed = False
 
     @callback
-    def _on_state_change(self, _event: Event) -> None:
+    def _publish_quiet_now(self, event: Event) -> None:
+        """Tür und Anruf ohne Debounce: nur die beiden Quiet-Felder neu setzen (#38).
+
+        Bewusst kein `_compute()`: ein noch laufender Quellenwechsel darf dadurch
+        nicht vorzeitig sichtbar werden. Der Debounce-Lauf bestätigt danach alles.
+        """
+        entity_id = (getattr(event, "data", None) or {}).get("entity_id")
+        if not self.data or not entity_id or entity_id not in {
+            self._entity_id(key) for key in (CONF_DOOR, CONF_CALL, CONF_QUIET_EXTERNAL)
+        }:
+            return
+        quiet, reason = logic.evaluate_quiet(logic.Inputs(**self._quiet_inputs()))
+        if (quiet, reason) == (self.data.get("quiet_mode"), self.data.get("quiet_mode_reason")):
+            return
+        self.async_set_updated_data(
+            {**self.data, "quiet_mode": quiet, "quiet_mode_reason": reason}
+        )
+
+    @callback
+    def _on_state_change(self, event: Event) -> None:
         """Debounce: Änderungs-Burst sammeln, dann einmal rechnen.
 
         benni_media#13: Das Fenster wird weiterhin bei jedem Event neu angestossen
         (so buendelt es den Burst), ABER nur bis `debounce_max_wait_seconds`. Ein
         anhaltender Aenderungsstrom kann den compute damit nicht mehr unbegrenzt
         verschieben — der Uebergang ist nach oben begrenzt und deterministisch.
+        Quiet-Trigger werden davor zusätzlich sofort ausgewertet.
         """
+        self._publish_quiet_now(event)
         self._observe_foreground()
         self._schedule_source_deadline()
         # Authoritative sources and explicit TV-off use the normal short
@@ -628,6 +649,20 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     # ----- evaluation -----
+    def _quiet_inputs(self) -> dict[str, Any]:
+        """Alle Quiet-Eingänge, gemeinsam für Debounce-Lauf und Sofortpfad.
+
+        `_state` liefert bei unknown/unavailable None: Die Tür gilt dann nicht als
+        offen und ein Anruf nicht als aktiv.
+        """
+        return {
+            "media_enum": _int(self._state(CONF_MEDIA_ENUM)),
+            "quiet_external": _opt_bool(self._state(CONF_QUIET_EXTERNAL)),
+            "door_open": _bool(self._state(CONF_DOOR)),
+            "call_active": _bool(self._state(CONF_CALL)),
+            "activity_state": self._state(CONF_ACTIVITY_STATE),
+        }
+
     def _build_inputs(self) -> logic.Inputs:
         tv_powered = self._observe_foreground()
         tv_off = tv_powered is False
@@ -715,11 +750,7 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             denon_active=self._activity(CONF_DENON_ACTIVE)
             or self._state(CONF_DENON_PLAYER) in ("on", "playing"),
             homepods_playing=self._state(CONF_HOMEPODS_PLAYER) == "playing",
-            media_enum=_int(self._state(CONF_MEDIA_ENUM)),
-            quiet_external=_opt_bool(self._state(CONF_QUIET_EXTERNAL)),
-            door_open=_bool(self._state(CONF_DOOR)),
-            call_active=_bool(self._state(CONF_CALL)),
-            activity_state=self._state(CONF_ACTIVITY_STATE),
+            **self._quiet_inputs(),
             # Presence-Gate: core_state ist Owner. `presence` = Roh-Quelle nur
             # fürs Cockpit; die Away-Entscheidung kommt aus dem kanonischen
             # core_state-Gate, ON-debounced (siehe unten).
