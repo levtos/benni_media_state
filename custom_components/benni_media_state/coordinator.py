@@ -80,6 +80,7 @@ from .const import (
     PROFILE_PREFILL,
     PROFILES,
     PS5_DROPOUT_HOLD_SECONDS,
+    TV_RESTORE_WINDOW_SECONDS,
     TV_START_STABILIZATION_SECONDS,
     WATCH_KEYS,
 )
@@ -150,6 +151,11 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Kontext zugelassen (bei bestätigtem Apple-TV-Eingang sofort); ein
         # sauberes Off verwirft das Fenster.
         self._tv_start_since: float | None = None
+        # Über Neustarts gemerkt: TV war bestätigt an. `_tv_restore_until` ist das
+        # Fenster nach dem Setup, in dem das den Startschutz ersetzt.
+        self._tv_confirmed = False
+        self._tv_restore_until: float | None = None
+        self._cancel_tv_restore: CALLBACK_TYPE | None = None
         self._foreground = logic.ForegroundSource()
         self._cancel_source_deadline: CALLBACK_TYPE | None = None
         self._source_debounce_fixed = False
@@ -222,17 +228,51 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:  # noqa: BLE001 — Persistenz darf Setup nie blocken
             _LOGGER.warning("media_state: pre_atv load failed: %s", err)
             return
+        if isinstance(data, dict) and data.get("tv_confirmed") is True:
+            self._tv_confirmed = True
+            self._tv_restore_until = time.monotonic() + TV_RESTORE_WINDOW_SECONDS
         pa = data.get("pre_atv") if isinstance(data, dict) else None
         if isinstance(pa, (list, tuple)) and len(pa) == 2:
             self._pre_atv = (str(pa[0]), str(pa[1]))
             _LOGGER.debug("media_state: pre_atv restored = %s", self._pre_atv)
 
     @callback
-    def _persist_pre_atv(self) -> None:
+    def _persist_state(self) -> None:
         """Debounced-Save (5 s) — schreibt nur nach Ruhephasen, nicht pro Tick."""
         self._store.async_delay_save(
-            lambda: {"pre_atv": list(self._pre_atv) if self._pre_atv else None}, 5.0
+            lambda: {
+                "pre_atv": list(self._pre_atv) if self._pre_atv else None,
+                "tv_confirmed": self._tv_confirmed,
+            },
+            5.0,
         )
+
+    # ----- TV-Zustand über Neustarts -----
+    def _tv_restoring(self) -> bool:
+        return self._tv_restore_until is not None and time.monotonic() < self._tv_restore_until
+
+    def _remember_tv(self, active: bool) -> None:
+        # Beim Herunterfahren und in den Startlücken (Quellen noch nicht da)
+        # darf ein vermeintliches „aus“ die Erinnerung nicht löschen.
+        if getattr(self.hass, "is_stopping", False):
+            return
+        if not active and self._tv_restoring():
+            return
+        if active != self._tv_confirmed:
+            self._tv_confirmed = active
+            self._persist_state()
+
+    @callback
+    def _on_tv_restore_expired(self, _now) -> None:
+        self._cancel_tv_restore = None
+        self._tv_restore_until = None
+        self.async_set_updated_data(self._compute())
+
+    @callback
+    def _cancel_tv_restore_timer(self) -> None:
+        if self._cancel_tv_restore is not None:
+            self._cancel_tv_restore()
+            self._cancel_tv_restore = None
 
     # ----- lifecycle -----
     @callback
@@ -245,6 +285,11 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry.async_on_unload(self._cancel_pending)
         self.entry.async_on_unload(self._cancel_private_timeout)
         self.entry.async_on_unload(self._cancel_source_timer)
+        self.entry.async_on_unload(self._cancel_tv_restore_timer)
+        if self._tv_restore_until is not None:
+            self._cancel_tv_restore = async_call_later(
+                self.hass, TV_RESTORE_WINDOW_SECONDS, self._on_tv_restore_expired
+            )
 
     @callback
     def _cancel_source_timer(self) -> None:
@@ -682,6 +727,7 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._foreground.current == DEV_APPLETV
                 and self._foreground.lost_at is None
             ),
+            was_on_before_restart=self._tv_restoring(),
         )
         if tv_power is not None:
             tv_power = tv_active
@@ -787,6 +833,7 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_pc_active = pc_active_now
 
         inputs = self._build_inputs()
+        self._remember_tv(inputs.tv_active)
         state = logic.decide(
             inputs,
             pre_atv=self._pre_atv,
@@ -799,7 +846,7 @@ class MediaStateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             new_pre = (state.context, state.subcontext)
             if new_pre != self._pre_atv:
                 self._pre_atv = new_pre
-                self._persist_pre_atv()  # OQ-2: über Neustarts halten
+                self._persist_state()  # OQ-2: über Neustarts halten
         # R6-Sticky: laufende PS5-Session merkt sich ihren Subcontext. Ein
         # Menü-Tick setzt ihn auf gaming_default, das Session-Ende setzt zurück.
         if state.context == CTX_GAMING and state.gaming_platform == GP_PS5:

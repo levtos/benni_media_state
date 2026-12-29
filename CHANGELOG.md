@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.11 — Laufender Fernseher bleibt nach Neustart erkannt
+
+- War der Fernseher vor einem Neustart von Home Assistant an, gilt er danach
+  sofort wieder als an. Bisher griff erneut der 20-Sekunden-Startschutz und es
+  wurde kurz „nichts läuft“ gemeldet (Subwoofer ging aus und wieder an).
+- Beim normalen Einschalten des Fernsehers bleibt alles wie bisher.
+- Wirkt ab dem zweiten Neustart nach dem Update, weil der Zustand erst gemerkt
+  werden muss.
+
 ## 0.14.10 — Etagentür und Anruf dämpfen sofort
 
 - Geht die Etagentür auf oder klingelt das Festnetz, wird die Lautstärke ohne die

@@ -509,6 +509,7 @@ def stabilize_tv_start(
     now: float,
     window_seconds: float = TV_START_STABILIZATION_SECONDS,
     appletv_confirmed: bool = False,
+    was_on_before_restart: bool = False,
 ) -> tuple[bool, Optional[float]]:
     """Hold TV activation until the bounded startup window is complete.
 
@@ -517,9 +518,15 @@ def stabilize_tv_start(
 
     ``appletv_confirmed`` (LG currently shows Apple TV) releases the TV at once;
     the window keeps running underneath, so a later source loss falls back to it.
+
+    ``was_on_before_restart`` releases a TV that was already confirmed before a
+    restart/reload: it is not being switched on, so there is nothing to protect.
     """
     if not raw_active:
         return False, None
+    if was_on_before_restart:
+        confirmed_start = now - window_seconds
+        return True, confirmed_start if started_at is None else min(started_at, confirmed_start)
     if appletv_confirmed:
         return True, now if started_at is None else started_at
     if started_at is None:
