@@ -443,6 +443,9 @@ DEFAULT_DEBOUNCE: Final = 2.0
 # while the Core Devices TV master is available.
 TV_WATT_THRESHOLD_ON: Final[float] = 50.0
 TV_START_STABILIZATION_SECONDS: Final[float] = 20.0
+# Nach Neustart/Reload: war der TV vorher bestätigt an, gilt innerhalb dieses
+# Fensters kein neuer Startschutz (er lief schon).
+TV_RESTORE_WINDOW_SECONDS: Final[float] = 120.0
 # Anti-Starvation-Deckel: jedes Event stiess das Fenster bisher NEU an, ein
 # anhaltender Aenderungsstrom konnte den compute daher unbegrenzt verschieben.
 # Ab diesem Alter laeuft das Fenster aus, statt weiter verlaengert zu werden —

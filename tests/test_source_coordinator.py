@@ -1,4 +1,5 @@
 """Execute the real coordinator with fake HA states and deterministic timers."""
+import asyncio
 import importlib.util
 import sys
 import types
@@ -671,3 +672,57 @@ def test_nothing_extra_before_the_first_state_or_without_event_data(runtime, mon
     assert _quiet(coord) == (True, "door_open")
     advance(4)
     assert _quiet(coord) == (False, None)
+
+
+# --------------------------------------------------------------------------- #
+# TV-Zustand über Neustarts
+# --------------------------------------------------------------------------- #
+def _restart(coord, stored):
+    async def load():
+        return stored
+
+    coord._store.async_load = load
+    coord.entry.async_on_unload = lambda fn: None
+    asyncio.run(coord.async_load_persisted())
+
+
+def test_tv_that_was_on_before_restart_is_tv_at_once(runtime):
+    coord, clock, put, advance = runtime
+    _restart(coord, {"tv_confirmed": True})
+    coord.async_set_updated_data(coord._compute())  # Quellen noch nicht da
+    assert coord._tv_confirmed is True
+    coord.async_start()
+    clock.now = 9
+    put(C.CONF_TV_PLAYER, "on", source="Live TV")
+    coord.async_set_updated_data(coord._compute())
+    assert coord.data["context"] == C.CTX_TV
+    assert coord.data["entertainment_active"] is True
+
+
+def test_fresh_tv_start_after_restart_is_still_protected(runtime):
+    coord, clock, put, advance = runtime
+    _restart(coord, {"tv_confirmed": False})
+    put(C.CONF_TV_PLAYER, "on", source="Live TV")
+    coord.async_set_updated_data(coord._compute())
+    assert coord.data["context"] != C.CTX_TV
+
+
+def test_tv_memory_expires_when_tv_stays_off(runtime):
+    coord, clock, put, advance = runtime
+    saved = []
+    coord._persist_state = lambda: saved.append(coord._tv_confirmed)
+    _restart(coord, {"tv_confirmed": True})
+    coord.async_start()
+    put(C.CONF_TV_PLAYER, "off")
+    coord.async_set_updated_data(coord._compute())
+    assert coord._tv_confirmed is True and False not in saved
+    advance(C.TV_RESTORE_WINDOW_SECONDS + 1)
+    assert coord._tv_confirmed is False and saved[-1] is False
+
+
+def test_tv_memory_is_not_overwritten_while_stopping(runtime):
+    coord, clock, put, advance = runtime
+    coord._tv_confirmed = True
+    coord.hass.is_stopping = True
+    coord._remember_tv(False)
+    assert coord._tv_confirmed is True
